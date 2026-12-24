@@ -1,0 +1,6 @@
+{
+  "name": "Control de Comisiones",
+  "description": "Aplicación para gestionar trabajos realizados y calcular comisiones entre empleado y jefe con resumen, filtros y exportación.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

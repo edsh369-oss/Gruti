@@ -1,0 +1,226 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado de usuario autenticado con Google Sign-In. Contiene datos personales aislados por propietario.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID de Firebase Auth del propietario del perfil."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nombre visible del usuario."
+        },
+        "email": {
+          "type": "string",
+          "description": "Correo electrónico del usuario (solo visible para el propietario)."
+        },
+        "defaultRole": {
+          "type": "string",
+          "enum": ["EMPLOYEE", "BOSS"],
+          "description": "Rol predeterminado del usuario."
+        },
+        "activeWorkspaceId": {
+          "type": "string",
+          "description": "ID del espacio de trabajo activo opcional."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación (usar FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última actualización (usar FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "displayName", "defaultRole", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Espacio de trabajo compartido entre un empleado y su jefe.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "UID del creador del espacio de trabajo."
+        },
+        "name": {
+          "type": "string",
+          "description": "Nombre del negocio o equipo."
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Código corto de invitación para vincular empleado y jefe."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Lista acotada de UIDs miembros del espacio (máx. 10)."
+        },
+        "employeeUid": {
+          "type": "string",
+          "description": "UID del empleado asignado (o vacío si aún no se une)."
+        },
+        "employeeName": {
+          "type": "string",
+          "description": "Nombre visible del empleado."
+        },
+        "bossUid": {
+          "type": "string",
+          "description": "UID del jefe asignado (o vacío si aún no se une)."
+        },
+        "bossName": {
+          "type": "string",
+          "description": "Nombre visible del jefe."
+        },
+        "defaultCommissionPct": {
+          "type": "number",
+          "description": "Porcentaje de comisión sugerido por defecto (0 a 100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación (usar FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última actualización (usar FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["ownerUid", "name", "inviteCode", "memberUids", "employeeUid", "employeeName", "bossUid", "bossName", "defaultCommissionPct", "createdAt", "updatedAt"]
+    },
+    "Invite": {
+      "title": "Invite",
+      "description": "Registro de invitación sin datos personales (PII) para resolver un código de invitación exacto.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "description": "ID del espacio de trabajo asociado."
+        },
+        "workspaceName": {
+          "type": "string",
+          "description": "Nombre público del espacio de trabajo."
+        },
+        "creatorUid": {
+          "type": "string",
+          "description": "UID del usuario que creó el código."
+        },
+        "creatorRole": {
+          "type": "string",
+          "enum": ["EMPLOYEE", "BOSS"],
+          "description": "Rol de quien creó el espacio."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación (usar FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["workspaceId", "workspaceName", "creatorUid", "creatorRole", "createdAt"]
+    },
+    "JobRecord": {
+      "title": "JobRecord",
+      "description": "Registro de trabajo o servicio realizado y su cálculo de comisión.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "description": "ID del espacio de trabajo."
+        },
+        "userId": {
+          "type": "string",
+          "description": "UID del empleado o creador que registró el trabajo."
+        },
+        "bossUid": {
+          "type": "string",
+          "description": "UID del jefe asignado al momento de crear o sincronizar (o vacío)."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Lista denormalizada de UIDs con permiso de lectura (máx. 10)."
+        },
+        "jobDateMillis": {
+          "type": "integer",
+          "description": "Fecha del trabajo en milisegundos UTC."
+        },
+        "description": {
+          "type": "string",
+          "description": "Descripción del trabajo o servicio realizado."
+        },
+        "totalCharged": {
+          "type": "number",
+          "description": "Monto total cobrado al cliente."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "REVIEWED"],
+          "description": "Estado de revisión (Pendiente o Revisado)."
+        },
+        "commissionType": {
+          "type": "string",
+          "enum": ["NONE", "PERCENTAGE", "FIXED"],
+          "description": "Tipo de comisión asignada."
+        },
+        "commissionRate": {
+          "type": "number",
+          "description": "Porcentaje de comisión (0 a 100)."
+        },
+        "commissionFixedAmount": {
+          "type": "number",
+          "description": "Monto fijo de comisión."
+        },
+        "commissionEarned": {
+          "type": "number",
+          "description": "Monto final de comisión calculada."
+        },
+        "bossNotes": {
+          "type": "string",
+          "description": "Nota opcional del jefe al aprobar el trabajo."
+        },
+        "reviewedByUid": {
+          "type": "string",
+          "description": "UID de quien revisó y aprobó el trabajo."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación (usar FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última actualización (usar FieldValue.serverTimestamp())."
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de aprobación opcional (usar FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["workspaceId", "userId", "bossUid", "memberUids", "jobDateMillis", "description", "totalCharged", "status", "commissionType", "commissionRate", "commissionFixedAmount", "commissionEarned", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado del usuario autenticado."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Espacio compartido de control de comisiones."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/Invite" },
+      "description": "Búsqueda directa por código de invitación sin PII."
+    },
+    "/workspaces/{workspaceId}/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/JobRecord" },
+      "description": "Trabajos y comisiones registrados dentro de un espacio."
+    }
+  }
+}

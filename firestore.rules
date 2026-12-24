@@ -1,0 +1,322 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidMemberList(members) {
+      return members is list &&
+             members.size() >= 1 &&
+             members.size() <= 10 &&
+             members[0] is string;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             data.defaultRole in ['EMPLOYEE', 'BOSS'] &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             (!('activeWorkspaceId' in data) || (data.activeWorkspaceId is string && data.activeWorkspaceId.size() <= 128)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkspace(data) {
+      return data.ownerUid is string &&
+             data.ownerUid.size() >= 1 &&
+             data.ownerUid.size() <= 128 &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 80 &&
+             isValidInviteCode(data.inviteCode) &&
+             isValidMemberList(data.memberUids) &&
+             data.ownerUid in data.memberUids &&
+             data.employeeUid is string &&
+             data.employeeUid.size() <= 128 &&
+             data.employeeName is string &&
+             data.employeeName.size() <= 80 &&
+             data.bossUid is string &&
+             data.bossUid.size() <= 128 &&
+             data.bossName is string &&
+             data.bossName.size() <= 80 &&
+             data.defaultCommissionPct is number &&
+             data.defaultCommissionPct >= 0 &&
+             data.defaultCommissionPct <= 100 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvite(data) {
+      return data.workspaceId is string &&
+             isValidId(data.workspaceId) &&
+             data.workspaceName is string &&
+             data.workspaceName.size() >= 1 &&
+             data.workspaceName.size() <= 80 &&
+             data.creatorUid is string &&
+             data.creatorUid.size() >= 1 &&
+             data.creatorUid.size() <= 128 &&
+             data.creatorRole in ['EMPLOYEE', 'BOSS'] &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidJob(data, workspaceId) {
+      return data.workspaceId == workspaceId &&
+             data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.bossUid is string &&
+             data.bossUid.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.userId in data.memberUids &&
+             data.jobDateMillis is int &&
+             data.jobDateMillis > 0 &&
+             data.description is string &&
+             data.description.size() >= 2 &&
+             data.description.size() <= 300 &&
+             data.totalCharged is number &&
+             data.totalCharged >= 0 &&
+             data.totalCharged <= 100000000 &&
+             data.status in ['PENDING', 'REVIEWED'] &&
+             data.commissionType in ['NONE', 'PERCENTAGE', 'FIXED'] &&
+             data.commissionRate is number &&
+             data.commissionRate >= 0 &&
+             data.commissionRate <= 100 &&
+             data.commissionFixedAmount is number &&
+             data.commissionFixedAmount >= 0 &&
+             data.commissionFixedAmount <= 100000000 &&
+             data.commissionEarned is number &&
+             data.commissionEarned >= 0 &&
+             data.commissionEarned <= 100000000 &&
+             (!('bossNotes' in data) || (data.bossNotes is string && data.bossNotes.size() <= 300)) &&
+             (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+             (!('reviewedAt' in data) || isValidTimestamp(data.reviewedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function getWorkspace(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
+    }
+
+    function isWorkspaceMemberDoc(workspaceId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+             request.auth.uid in getWorkspace(workspaceId).memberUids;
+    }
+
+    function canReviewJob(workspaceId) {
+      let ws = getWorkspace(workspaceId);
+      return isSignedIn() &&
+             request.auth.uid in ws.memberUids &&
+             (
+               ws.bossUid == request.auth.uid ||
+               (ws.ownerUid == request.auth.uid && ws.bossUid == '')
+             );
+    }
+
+    // --- /users/{userId} (PII strictly isolated to owner) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'defaultRole', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'defaultRole', 'activeWorkspaceId', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'defaultRole', 'activeWorkspaceId', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- /invites/{inviteCode} (Direct lookup by exact code only, no PII) ---
+    match /invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       incoming().creatorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['workspaceId', 'workspaceName', 'creatorUid', 'creatorRole', 'createdAt']) &&
+                       incoming().keys().hasOnly(['workspaceId', 'workspaceName', 'creatorUid', 'creatorRole', 'createdAt']) &&
+                       isValidInvite(incoming()) &&
+                       exists(/databases/$(database)/documents/workspaces/$(incoming().workspaceId)) &&
+                       getWorkspace(incoming().workspaceId).ownerUid == request.auth.uid &&
+                       getWorkspace(incoming().workspaceId).inviteCode == inviteCode;
+
+      allow update: if false;
+      allow delete: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       existing().creatorUid == request.auth.uid;
+    }
+
+    // --- /workspaces/{workspaceId} ---
+    match /workspaces/{workspaceId} {
+      allow get: if isSignedIn() && isValidId(workspaceId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       (incoming().employeeUid == request.auth.uid || incoming().bossUid == request.auth.uid) &&
+                       incoming().keys().hasAll(['ownerUid', 'name', 'inviteCode', 'memberUids', 'employeeUid', 'employeeName', 'bossUid', 'bossName', 'defaultCommissionPct', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'name', 'inviteCode', 'memberUids', 'employeeUid', 'employeeName', 'bossUid', 'bossName', 'defaultCommissionPct', 'createdAt', 'updatedAt']) &&
+                       isValidWorkspace(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       isValidWorkspace(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Member updates workspace settings or display names
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().employeeUid == existing().employeeUid &&
+                           incoming().bossUid == existing().bossUid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'employeeName', 'bossName', 'defaultCommissionPct', 'updatedAt'])
+                         ) ||
+                         // Action 2: New member joins as employee or boss (slots must be empty)
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           existing().memberUids.size() < 10 &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           (
+                             (existing().bossUid == '' && incoming().bossUid == request.auth.uid && incoming().employeeUid == existing().employeeUid) ||
+                             (existing().employeeUid == '' && incoming().employeeUid == request.auth.uid && incoming().bossUid == existing().bossUid)
+                           ) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'bossUid', 'bossName', 'employeeUid', 'employeeName', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       existing().ownerUid == request.auth.uid;
+
+      // --- /workspaces/{workspaceId}/jobs/{jobId} ---
+      match /jobs/{jobId} {
+        allow get: if isSignedIn() &&
+                      isValidId(workspaceId) &&
+                      isValidId(jobId) &&
+                      request.auth.uid in existing().memberUids;
+
+        allow list: if isSignedIn() &&
+                       request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(jobId) &&
+                         incoming().userId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().status == 'PENDING' &&
+                         incoming().commissionType == 'NONE' &&
+                         incoming().commissionRate == 0 &&
+                         incoming().commissionFixedAmount == 0 &&
+                         incoming().commissionEarned == 0 &&
+                         incoming().keys().hasAll(['workspaceId', 'userId', 'bossUid', 'memberUids', 'jobDateMillis', 'description', 'totalCharged', 'status', 'commissionType', 'commissionRate', 'commissionFixedAmount', 'commissionEarned', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['workspaceId', 'userId', 'bossUid', 'memberUids', 'jobDateMillis', 'description', 'totalCharged', 'status', 'commissionType', 'commissionRate', 'commissionFixedAmount', 'commissionEarned', 'bossNotes', 'reviewedByUid', 'reviewedAt', 'createdAt', 'updatedAt']) &&
+                         isValidJob(incoming(), workspaceId) &&
+                         isWorkspaceMemberDoc(workspaceId) &&
+                         incoming().memberUids.hasAll(getWorkspace(workspaceId).memberUids) &&
+                         incoming().memberUids.size() == getWorkspace(workspaceId).memberUids.size();
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(jobId) &&
+                         isValidJob(incoming(), workspaceId) &&
+                         incoming().workspaceId == existing().workspaceId &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action 1: Employee/creator edits details while pending
+                           (
+                             existing().userId == request.auth.uid &&
+                             existing().status == 'PENDING' &&
+                             incoming().status == 'PENDING' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['jobDateMillis', 'description', 'totalCharged', 'updatedAt'])
+                           ) ||
+                           // Action 2: Boss (or solo workspace owner) reviews, sets commission and approves/saves
+                           (
+                             canReviewJob(workspaceId) &&
+                             incoming().reviewedByUid == request.auth.uid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status',
+                               'commissionType',
+                               'commissionRate',
+                               'commissionFixedAmount',
+                               'commissionEarned',
+                               'bossNotes',
+                               'reviewedByUid',
+                               'reviewedAt',
+                               'updatedAt'
+                             ])
+                           ) ||
+                           // Action 3: Employee/owner syncs updated workspace membership onto existing jobs
+                           (
+                             (existing().userId == request.auth.uid || getWorkspace(workspaceId).ownerUid == request.auth.uid) &&
+                             incoming().memberUids.hasAll(getWorkspace(workspaceId).memberUids) &&
+                             incoming().memberUids.size() == getWorkspace(workspaceId).memberUids.size() &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'bossUid', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(jobId) &&
+                         (
+                           (existing().userId == request.auth.uid && existing().status == 'PENDING') ||
+                           getWorkspace(workspaceId).ownerUid == request.auth.uid
+                         );
+      }
+    }
+  }
+}
