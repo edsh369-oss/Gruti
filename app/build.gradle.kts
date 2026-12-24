@@ -10,7 +10,7 @@ plugins {
 
 android {
   namespace = "com.example"
-compileSdk = 35
+compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
     applicationId = "com.aistudio.comisiones.krmvxp"
