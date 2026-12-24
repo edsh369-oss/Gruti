@@ -19,8 +19,14 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Crear firma temporal para APK
-        run: keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - name: Crear o usar firma
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Mostrar SHA-1 para Firebase
+        run: keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android | grep SHA1
 
       - name: Configurar Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -28,8 +34,10 @@ jobs:
       - name: Compilar APK
         run: gradle assembleDebug
 
-      - name: Subir APK listo
+      - name: Subir APK y Llave
         uses: actions/upload-artifact@v4
         with:
           name: app-gruti-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            debug.keystore
