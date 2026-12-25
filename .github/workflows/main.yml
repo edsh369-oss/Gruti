@@ -24,8 +24,8 @@ jobs:
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
             git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@https://github.com"
-            git add debug.keystore
+            git config user.email "41898282+github-actions[bot]@https://github.com"
+            git add -f debug.keystore
             git commit -m "chore: agregar debug.keystore fijo"
             git push
           fi
