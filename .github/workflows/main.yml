@@ -19,11 +19,19 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Crear firma limpia
-        run: keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - name: Generar llave fija si no existe
+        run: |
+          if [ ! -f app/gruti.keystore ]; then
+            keytool -genkeypair -v -keystore app/gruti.keystore -alias gruti -keyalg RSA -keysize 2048 -validity 10000 -storepass gruti1234 -keypass gruti1234 -dname "CN=Gruti, OU=App, O=Gruti, L=Mexico, S=Veracruz, C=MX"
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@https://github.com"
+            git add app/gruti.keystore
+            git commit -m "chore: agregar keystore fijo"
+            git push
+          fi
 
       - name: Mostrar SHA-1 para Firebase
-        run: keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android | grep SHA1
+        run: keytool -list -v -keystore app/gruti.keystore -alias gruti -storepass gruti1234 -keypass gruti1234 | grep SHA1
 
       - name: Configurar Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -34,5 +42,5 @@ jobs:
       - name: Subir APK listo
         uses: actions/upload-artifact@v4
         with:
-          name: app-gruti-debug
+          name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
