@@ -21,17 +21,17 @@ jobs:
 
       - name: Generar llave fija si no existe
         run: |
-          if [ ! -f app/gruti.keystore ]; then
-            keytool -genkeypair -v -keystore app/gruti.keystore -alias gruti -keyalg RSA -keysize 2048 -validity 10000 -storepass gruti1234 -keypass gruti1234 -dname "CN=Gruti, OU=App, O=Gruti, L=Mexico, S=Veracruz, C=MX"
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@https://github.com"
-            git add app/gruti.keystore
-            git commit -m "chore: agregar keystore fijo"
+            git add debug.keystore
+            git commit -m "chore: agregar debug.keystore fijo"
             git push
           fi
 
       - name: Mostrar SHA-1 para Firebase
-        run: keytool -list -v -keystore app/gruti.keystore -alias gruti -storepass gruti1234 -keypass gruti1234 | grep SHA1
+        run: keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep SHA1
 
       - name: Configurar Gradle
         uses: gradle/actions/setup-gradle@v4
