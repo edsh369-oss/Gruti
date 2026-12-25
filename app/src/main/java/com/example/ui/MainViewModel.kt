@@ -8,6 +8,7 @@ import com.example.data.CommissionRepository
 import com.example.data.CommissionType
 import com.example.data.DailyBreakdown
 import com.example.data.JobRecord
+import com.example.data.JobStatus
 import com.example.data.PeriodFilter
 import com.example.data.PeriodSummary
 import com.example.data.UiState
@@ -15,6 +16,8 @@ import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.data.Workspace
 import com.example.data.friendlyFirestoreMessage
+import com.example.notifications.JobNotificationEvent
+import com.example.notifications.NotificationPreferences
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,6 +43,7 @@ class MainViewModel(
     val currentUserId: String,
     val currentUserName: String,
     val currentUserEmail: String,
+    private val notificationPrefs: NotificationPreferences? = null,
 ) : ViewModel() {
 
     private val _periodFilter = MutableStateFlow(PeriodFilter.DAY)
@@ -57,6 +61,9 @@ class MainViewModel(
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private val _notificationEvents = MutableSharedFlow<JobNotificationEvent>(extraBufferCapacity = 8)
+    val notificationEvents: SharedFlow<JobNotificationEvent> = _notificationEvents.asSharedFlow()
 
     val profileState: StateFlow<UserProfile?> = repository.observeUserProfile(currentUserId)
         .catch { error ->
@@ -164,6 +171,103 @@ class MainViewModel(
             }
         }
 
+        // Observe real-time job updates and notify Boss on new pending uploads for today
+        // and Employee on reviewed/approved jobs without duplicate alerts.
+        if (notificationPrefs != null) {
+            viewModelScope.launch {
+                combine(activeWorkspace, jobsState, activeRole, _todayUtcMillis) { ws, jState, role, todayMs ->
+                    listOf(ws, jState, role, todayMs)
+                }.collect { values ->
+                    val ws = values[0] as? Workspace ?: return@collect
+                    @Suppress("UNCHECKED_CAST")
+                    val jState = values[1] as? UiState<List<JobRecord>> ?: return@collect
+                    val role = values[2] as? UserRole ?: return@collect
+                    val todayMs = values[3] as? Long ?: return@collect
+                    if (jState !is UiState.Success) return@collect
+                    val jobs = jState.data
+                    if (jobs.isEmpty()) return@collect
+
+                    when (role) {
+                        UserRole.BOSS -> {
+                            val normalizedToday = CommissionMath.normalizeToUtcMidnight(todayMs)
+                            val pendingJobs = jobs.filter {
+                                it.statusEnum == JobStatus.PENDING &&
+                                    it.id.isNotBlank() &&
+                                    CommissionMath.normalizeToUtcMidnight(it.jobDateMillis) == normalizedToday
+                            }
+                            if (pendingJobs.isEmpty()) return@collect
+                            val pendingIds = pendingJobs.map { it.id }.toSet()
+                            val seen = notificationPrefs.getSeenBossPendingIds()
+                            val newPending = pendingJobs.filter { it.id !in seen }
+                            if (newPending.isNotEmpty()) {
+                                if (notificationPrefs.isEnabled()) {
+                                    if (newPending.size <= 3) {
+                                        newPending.forEach { job ->
+                                            val body = "${job.description} · Cobrado ${CommissionMath.formatCurrency(job.totalCharged)}"
+                                            _notificationEvents.tryEmit(
+                                                JobNotificationEvent.NewJobForBoss(
+                                                    jobId = job.id,
+                                                    title = "Nuevo trabajo por revisar",
+                                                    body = body,
+                                                )
+                                            )
+                                        }
+                                    } else {
+                                        _notificationEvents.tryEmit(
+                                            JobNotificationEvent.NewJobForBoss(
+                                                jobId = "batch_${ws.id}_${pendingIds.hashCode()}",
+                                                title = "${newPending.size} trabajos nuevos por revisar",
+                                                body = "Tienes ${newPending.size} registros pendientes de revisión hoy.",
+                                            )
+                                        )
+                                    }
+                                }
+                                notificationPrefs.saveSeenBossPendingIds(seen + pendingIds)
+                            }
+                        }
+
+                        UserRole.EMPLOYEE -> {
+                            val reviewedJobs = jobs.filter {
+                                it.statusEnum == JobStatus.REVIEWED && it.id.isNotBlank()
+                            }
+                            if (reviewedJobs.isEmpty()) return@collect
+                            val keyOf: (JobRecord) -> String = { job ->
+                                "${job.id}_${job.commissionType}_${job.commissionEarned}_${job.bossNotes.hashCode()}"
+                            }
+                            val currentKeys = reviewedJobs.map(keyOf).toSet()
+                            val seen = notificationPrefs.getSeenEmployeeReviewedKeys()
+                            val newlyReviewed = reviewedJobs.filter { keyOf(it) !in seen }
+                            if (newlyReviewed.isNotEmpty()) {
+                                if (notificationPrefs.isEnabled()) {
+                                    if (newlyReviewed.size <= 3) {
+                                        newlyReviewed.forEach { job ->
+                                            val body = "${job.description} · Comisión ${CommissionMath.formatCurrency(job.commissionEarned)}"
+                                            _notificationEvents.tryEmit(
+                                                JobNotificationEvent.JobReviewedForEmployee(
+                                                    jobId = job.id,
+                                                    title = "Trabajo revisado y aprobado",
+                                                    body = body,
+                                                )
+                                            )
+                                        }
+                                    } else {
+                                        _notificationEvents.tryEmit(
+                                            JobNotificationEvent.JobReviewedForEmployee(
+                                                jobId = "batch_${ws.id}_${currentKeys.hashCode()}",
+                                                title = "${newlyReviewed.size} trabajos revisados",
+                                                body = "El jefe aprobó ${newlyReviewed.size} trabajos y asignó tus comisiones.",
+                                            )
+                                        )
+                                    }
+                                }
+                                notificationPrefs.saveSeenEmployeeReviewedKeys(seen + currentKeys)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Automatically roll over at local midnight so the Boss view resets daily without restarting the app
         viewModelScope.launch {
             while (true) {
@@ -188,9 +292,7 @@ class MainViewModel(
 
     fun shiftPeriod(delta: Int) {
         if (activeRole.value == UserRole.BOSS) return
-        if (_periodFilter.value != PeriodFilter.ALL) {
-            _periodOffset.value += delta
-        }
+        _periodOffset.value += delta
     }
 
     fun jumpToDay(dayUtcMillis: Long) {
@@ -287,6 +389,8 @@ class MainViewModel(
         jobDateMillis: Long,
         description: String,
         totalCharged: Double,
+        partCost: Double = 0.0,
+        photoBase64s: List<String> = emptyList(),
         onSuccess: () -> Unit,
     ) {
         val ws = activeWorkspace.value ?: run {
@@ -296,9 +400,9 @@ class MainViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             val result = if (existingJob == null) {
-                repository.addJob(ws, jobDateMillis, description, totalCharged)
+                repository.addJob(ws, jobDateMillis, description, totalCharged, partCost, photoBase64s)
             } else {
-                repository.updatePendingJob(ws.id, existingJob.id, jobDateMillis, description, totalCharged)
+                repository.updatePendingJob(ws.id, existingJob.id, jobDateMillis, description, totalCharged, partCost, photoBase64s)
             }
             _isBusy.value = false
             result.onSuccess {
@@ -330,7 +434,13 @@ class MainViewModel(
             )
             _isBusy.value = false
             result.onSuccess {
-                val earned = CommissionMath.calculateCommission(job.totalCharged, commissionType, ratePct, fixedAmount)
+                val earned = CommissionMath.calculateCommission(
+                    totalCharged = job.totalCharged,
+                    type = commissionType,
+                    ratePct = ratePct,
+                    fixedAmount = fixedAmount,
+                    partCost = job.partCost,
+                )
                 _events.tryEmit("Aprobado: comisión de ${CommissionMath.formatCurrency(earned)}")
             }.onFailure { err ->
                 _events.tryEmit(friendlyFirestoreMessage(err))

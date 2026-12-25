@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -46,7 +43,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,7 +63,13 @@ import com.example.data.JobStatus
 import com.example.data.PeriodFilter
 import com.example.data.PeriodSummary
 import com.example.data.UserRole
+import com.example.ui.components.CompactDayGroupCard
+import com.example.ui.components.JobPhotoThumbnailsRow
 import com.example.ui.components.LiquidGlassIconBox
+import com.example.ui.components.LiquidGlassMonthCalendar
+import com.example.ui.components.LiquidGlassWeekStrip
+import com.example.ui.components.OpenFullDayChip
+import com.example.ui.components.buildDayBucketsMap
 import com.example.ui.components.liquidGlass
 import com.example.ui.theme.appCardColor
 
@@ -84,6 +89,19 @@ fun SummaryScreen(
     modifier: Modifier = Modifier,
 ) {
     val isBoss = activeRole == UserRole.BOSS
+    var selectedDayMillis by remember(periodFilter, summary.startUtcMillis) {
+        mutableStateOf<Long?>(null)
+    }
+    var expandedDays by remember(periodFilter, summary.startUtcMillis) {
+        mutableStateOf<Set<Long>>(emptySet())
+    }
+    val dayBucketsMap = remember(summary.jobs) {
+        buildDayBucketsMap(summary.jobs)
+    }
+    val dayBuckets = remember(dayBucketsMap) {
+        dayBucketsMap.values.sortedByDescending { it.dayUtcMillis }
+    }
+    val isGroupedView = !isBoss && (periodFilter == PeriodFilter.WEEK || periodFilter == PeriodFilter.MONTH)
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -150,14 +168,12 @@ fun SummaryScreen(
                         ) {
                             IconButton(
                                 onClick = { onShiftPeriod(-1) },
-                                enabled = periodFilter != PeriodFilter.ALL,
                                 modifier = Modifier.testTag("period_prev_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                                     contentDescription = "Periodo anterior",
-                                    tint = if (periodFilter != PeriodFilter.ALL) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                    tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
@@ -174,18 +190,49 @@ fun SummaryScreen(
                             )
                             IconButton(
                                 onClick = { onShiftPeriod(1) },
-                                enabled = periodFilter != PeriodFilter.ALL,
                                 modifier = Modifier.testTag("period_next_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     contentDescription = "Periodo siguiente",
-                                    tint = if (periodFilter != PeriodFilter.ALL) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                    tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
+                    }
+                }
+
+                // Liquid-glass Weekly strip / Monthly calendar
+                if (periodFilter == PeriodFilter.WEEK) {
+                    item(contentType = "week_strip") {
+                        LiquidGlassWeekStrip(
+                            weekStartUtcMillis = summary.startUtcMillis,
+                            jobs = summary.jobs,
+                            selectedDayUtcMillis = selectedDayMillis,
+                            onSelectDay = { day ->
+                                selectedDayMillis = day
+                                if (day != null) {
+                                    expandedDays = expandedDays + day
+                                }
+                            },
+                            precomputedBuckets = dayBucketsMap,
+                        )
+                    }
+                } else if (periodFilter == PeriodFilter.MONTH) {
+                    item(contentType = "month_calendar") {
+                        LiquidGlassMonthCalendar(
+                            monthStartUtcMillis = summary.startUtcMillis,
+                            jobs = summary.jobs,
+                            selectedDayUtcMillis = selectedDayMillis,
+                            onSelectDay = { day ->
+                                selectedDayMillis = day
+                                if (day != null) {
+                                    expandedDays = expandedDays + day
+                                }
+                            },
+                            precomputedBuckets = dayBucketsMap,
+                        )
                     }
                 }
             }
@@ -195,7 +242,8 @@ fun SummaryScreen(
                 val heroTitle = when {
                     isBoss -> "Comisión diaria (Hoy)"
                     periodFilter == PeriodFilter.DAY -> "Comisión del día"
-                    else -> "Comisiones ganadas"
+                    periodFilter == PeriodFilter.WEEK -> "Comisión semanal"
+                    else -> "Comisión mensual"
                 }
                 val chargedTitle = if (isBoss || periodFilter == PeriodFilter.DAY) "Cobrado hoy" else "Total cobrado"
                 HeroTotalsCard(
@@ -243,13 +291,32 @@ fun SummaryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val headerText = when {
+                        isBoss -> "Trabajos de hoy (${summary.jobs.size})"
+                        isGroupedView && selectedDayMillis != null ->
+                            "Día ${CommissionMath.formatShortDate(selectedDayMillis ?: 0L)}"
+                        isGroupedView -> "Resumen por día (${dayBuckets.size})"
+                        else -> "Desglose por trabajo (${summary.jobs.size})"
+                    }
                     Text(
-                        text = if (isBoss) "Trabajos de hoy (${summary.jobs.size})"
-                        else "Desglose por trabajo (${summary.jobs.size})",
+                        text = headerText,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
-                    if (summary.pendingCount > 0 && isBoss) {
+                    if (isGroupedView && selectedDayMillis != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            onClick = { selectedDayMillis = null },
+                        ) {
+                            Text(
+                                text = if (periodFilter == PeriodFilter.WEEK) "Ver semana" else "Ver mes",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    } else if (summary.pendingCount > 0 && isBoss) {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = MaterialTheme.colorScheme.secondaryContainer,
@@ -266,7 +333,62 @@ fun SummaryScreen(
                 }
             }
 
-            if (summary.jobs.isEmpty()) {
+            if (isGroupedView) {
+                val visibleBuckets = if (selectedDayMillis != null) {
+                    dayBuckets.filter { it.dayUtcMillis == selectedDayMillis }
+                } else {
+                    dayBuckets
+                }
+                if (visibleBuckets.isEmpty()) {
+                    item(contentType = "empty_grouped") {
+                        EmptySummaryCard(
+                            periodLabel = selectedDayMillis?.let { CommissionMath.formatShortDate(it) } ?: summary.periodLabel,
+                            isEmployee = true,
+                            onAddJob = onAddJob,
+                        )
+                    }
+                } else {
+                    visibleBuckets.forEach { bucket ->
+                        val isExpanded = selectedDayMillis == bucket.dayUtcMillis || bucket.dayUtcMillis in expandedDays
+                        item(key = "grp_${bucket.dayUtcMillis}", contentType = "day_group") {
+                            CompactDayGroupCard(
+                                bucket = bucket,
+                                isExpanded = isExpanded,
+                                onToggleExpand = {
+                                    expandedDays = if (bucket.dayUtcMillis in expandedDays) {
+                                        expandedDays - bucket.dayUtcMillis
+                                    } else {
+                                        expandedDays + bucket.dayUtcMillis
+                                    }
+                                    if (selectedDayMillis == bucket.dayUtcMillis) {
+                                        selectedDayMillis = null
+                                    }
+                                },
+                            )
+                        }
+                        if (isExpanded) {
+                            items(
+                                items = bucket.jobs,
+                                key = { "grp_job_${it.id}" },
+                                contentType = { "job_breakdown" },
+                            ) { job ->
+                                BreakdownRowCard(job = job, maxCharged = summary.totalCharged.coerceAtLeast(1.0))
+                            }
+                            item(key = "grp_open_${bucket.dayUtcMillis}", contentType = "open_day") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.CenterEnd,
+                                ) {
+                                    OpenFullDayChip(
+                                        dateLabel = CommissionMath.formatDayMonth(bucket.dayUtcMillis),
+                                        onClick = { onJumpToDay(bucket.dayUtcMillis) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (summary.jobs.isEmpty()) {
                 item {
                     EmptySummaryCard(
                         periodLabel = summary.periodLabel,
@@ -284,8 +406,8 @@ fun SummaryScreen(
                 }
             }
 
-            // Employee-only Daily History section
-            if (!isBoss && employeeDailyHistory.isNotEmpty()) {
+            // Employee-only Daily History section (shown in Day view to avoid duplicating Week/Month groups)
+            if (!isBoss && periodFilter == PeriodFilter.DAY && employeeDailyHistory.isNotEmpty()) {
                 item(contentType = "history_header") {
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(
@@ -561,11 +683,10 @@ private fun DailyHistoryCard(
 @Composable
 private fun BreakdownRowCard(job: JobRecord, maxCharged: Double) {
     val isReviewed = job.statusEnum == JobStatus.REVIEWED
-    val shareFraction by animateFloatAsState(
-        targetValue = if (job.totalCharged > 0.0) (job.commissionEarned / job.totalCharged).toFloat().coerceIn(0f, 1f) else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "commissionBar",
-    )
+    val commissionBase = if (job.partCost > 0.0) job.netAmount else job.totalCharged
+    val shareFraction = remember(commissionBase, job.commissionEarned) {
+        if (commissionBase > 0.0) (job.commissionEarned / commissionBase).toFloat().coerceIn(0f, 1f) else 0f
+    }
     val weightFraction = (job.totalCharged / maxCharged).toFloat().coerceIn(0f, 1f)
 
     Surface(
@@ -644,7 +765,34 @@ private fun BreakdownRowCard(job: JobRecord, maxCharged: Double) {
                 }
             }
 
-            // Proportional visual bar (commission vs charged)
+            if (job.partCost > 0.0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Gasto pieza: ${CommissionMath.formatCurrency(job.partCost)}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        text = "Neto: ${CommissionMath.formatCurrency(job.netAmount)}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
+            if (job.photoBase64s.isNotEmpty()) {
+                JobPhotoThumbnailsRow(
+                    photosBase64 = job.photoBase64s,
+                    thumbSize = 54.dp,
+                )
+            }
+
+            // Proportional visual bar (commission vs net/charged)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

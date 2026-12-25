@@ -214,7 +214,7 @@ test("Job lifecycle: Employee creates/edits pending, Boss approves with commissi
     })
   );
 
-  // Valid Employee create (PENDING)
+  // Valid Employee create (PENDING) with optional partCost and up to 2 photos
   await assertSucceeds(
     jobRefEmp.set({
       workspaceId: WORKSPACE_ID,
@@ -224,6 +224,8 @@ test("Job lifecycle: Employee creates/edits pending, Boss approves with commissi
       jobDateMillis: Date.now() - 86400000,
       description: "Instalación de tablero eléctrico residencial",
       totalCharged: 2400,
+      partCost: 400,
+      photoBase64s: ["aGVsbG8=", "d29ybGQ="],
       status: "PENDING",
       commissionType: "NONE",
       commissionRate: 0,
@@ -234,11 +236,29 @@ test("Job lifecycle: Employee creates/edits pending, Boss approves with commissi
     })
   );
 
-  // Employee can edit description & amount while pending
+  // Reject negative partCost
+  await assertFails(
+    jobRefEmp.update({
+      partCost: -50,
+      updatedAt: nowPast(5500),
+    })
+  );
+
+  // Reject more than 2 photos
+  await assertFails(
+    jobRefEmp.update({
+      photoBase64s: ["MQ==", "Mg==", "Mw=="],
+      updatedAt: nowPast(5200),
+    })
+  );
+
+  // Employee can edit description, amount, partCost & photos while pending
   await assertSucceeds(
     jobRefEmp.update({
       description: "Instalación de tablero eléctrico y pastillas",
       totalCharged: 2600,
+      partCost: 500,
+      photoBase64s: ["aGVsbG8="],
       updatedAt: nowPast(5000),
     })
   );

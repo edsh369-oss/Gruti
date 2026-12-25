@@ -156,6 +156,14 @@
           "type": "number",
           "description": "Monto total cobrado al cliente."
         },
+        "partCost": {
+          "type": "number",
+          "description": "Gasto opcional de pieza o refacción descontado para calcular el neto."
+        },
+        "photoBase64s": {
+          "type": "array",
+          "description": "Hasta 2 fotos comprimidas en Base64 como evidencia del trabajo."
+        },
         "status": {
           "type": "string",
           "enum": ["PENDING", "REVIEWED"],

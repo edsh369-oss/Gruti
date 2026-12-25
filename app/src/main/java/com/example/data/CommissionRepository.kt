@@ -309,6 +309,8 @@ class CommissionRepository(
         jobDateMillis: Long,
         description: String,
         totalCharged: Double,
+        partCost: Double = 0.0,
+        photoBase64s: List<String> = emptyList(),
     ): Result<Unit> {
         var path = "workspaces/${workspace.id}/jobs"
         return try {
@@ -316,7 +318,9 @@ class CommissionRepository(
             val cleanDesc = description.trim().take(300)
             require(cleanDesc.length >= 2) { "Describe brevemente el trabajo realizado." }
             require(totalCharged >= 0.0 && totalCharged <= 100_000_000.0) { "Ingresa un monto válido." }
+            require(partCost >= 0.0 && partCost <= 100_000_000.0) { "Ingresa un gasto de pieza válido." }
             require(jobDateMillis > 0L) { "Selecciona una fecha válida." }
+            val safePhotos = photoBase64s.filter { it.isNotBlank() && it.length <= MAX_PHOTO_BASE64_LEN }.take(MAX_JOB_PHOTOS)
 
             val members = (workspace.memberUids + uid).distinct().take(10)
             val docRef = db.collection("workspaces").document(workspace.id).collection("jobs").document()
@@ -330,6 +334,8 @@ class CommissionRepository(
                 "jobDateMillis" to jobDateMillis,
                 "description" to cleanDesc,
                 "totalCharged" to CommissionMath.roundMoney(totalCharged),
+                "partCost" to CommissionMath.roundMoney(partCost),
+                "photoBase64s" to safePhotos,
                 "status" to JobStatus.PENDING.name,
                 "commissionType" to CommissionType.NONE.name,
                 "commissionRate" to 0.0,
@@ -354,6 +360,8 @@ class CommissionRepository(
         jobDateMillis: Long,
         description: String,
         totalCharged: Double,
+        partCost: Double = 0.0,
+        photoBase64s: List<String> = emptyList(),
     ): Result<Unit> {
         val path = "workspaces/$workspaceId/jobs/$jobId"
         return try {
@@ -362,7 +370,9 @@ class CommissionRepository(
             val cleanDesc = description.trim().take(300)
             require(cleanDesc.length >= 2) { "Describe brevemente el trabajo realizado." }
             require(totalCharged >= 0.0 && totalCharged <= 100_000_000.0) { "Ingresa un monto válido." }
+            require(partCost >= 0.0 && partCost <= 100_000_000.0) { "Ingresa un gasto de pieza válido." }
             require(jobDateMillis > 0L) { "Selecciona una fecha válida." }
+            val safePhotos = photoBase64s.filter { it.isNotBlank() && it.length <= MAX_PHOTO_BASE64_LEN }.take(MAX_JOB_PHOTOS)
 
             db.collection("workspaces").document(workspaceId)
                 .collection("jobs").document(jobId)
@@ -371,6 +381,8 @@ class CommissionRepository(
                         "jobDateMillis" to jobDateMillis,
                         "description" to cleanDesc,
                         "totalCharged" to CommissionMath.roundMoney(totalCharged),
+                        "partCost" to CommissionMath.roundMoney(partCost),
+                        "photoBase64s" to safePhotos,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 ).await()
@@ -405,6 +417,7 @@ class CommissionRepository(
                 type = commissionType,
                 ratePct = safeRate,
                 fixedAmount = safeFixed,
+                partCost = job.partCost,
             )
 
             db.collection("workspaces").document(workspaceId)
@@ -479,5 +492,10 @@ class CommissionRepository(
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    companion object {
+        const val MAX_JOB_PHOTOS = 2
+        const val MAX_PHOTO_BASE64_LEN = 160_000
     }
 }

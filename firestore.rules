@@ -40,6 +40,13 @@ service cloud.firestore {
              members[0] is string;
     }
 
+    function isValidPhotoList(photos) {
+      return photos is list &&
+             photos.size() <= 2 &&
+             (photos.size() < 1 || (photos[0] is string && photos[0].size() <= 160000)) &&
+             (photos.size() < 2 || (photos[1] is string && photos[1].size() <= 160000));
+    }
+
     // --- Validation Blueprints ---
     function isValidUserProfile(data) {
       return data.userId is string &&
@@ -110,6 +117,8 @@ service cloud.firestore {
              data.totalCharged is number &&
              data.totalCharged >= 0 &&
              data.totalCharged <= 100000000 &&
+             (!('partCost' in data) || (data.partCost is number && data.partCost >= 0 && data.partCost <= 100000000)) &&
+             (!('photoBase64s' in data) || isValidPhotoList(data.photoBase64s)) &&
              data.status in ['PENDING', 'REVIEWED'] &&
              data.commissionType in ['NONE', 'PERCENTAGE', 'FIXED'] &&
              data.commissionRate is number &&
@@ -263,7 +272,7 @@ service cloud.firestore {
                          incoming().commissionFixedAmount == 0 &&
                          incoming().commissionEarned == 0 &&
                          incoming().keys().hasAll(['workspaceId', 'userId', 'bossUid', 'memberUids', 'jobDateMillis', 'description', 'totalCharged', 'status', 'commissionType', 'commissionRate', 'commissionFixedAmount', 'commissionEarned', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['workspaceId', 'userId', 'bossUid', 'memberUids', 'jobDateMillis', 'description', 'totalCharged', 'status', 'commissionType', 'commissionRate', 'commissionFixedAmount', 'commissionEarned', 'bossNotes', 'reviewedByUid', 'reviewedAt', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['workspaceId', 'userId', 'bossUid', 'memberUids', 'jobDateMillis', 'description', 'totalCharged', 'partCost', 'photoBase64s', 'status', 'commissionType', 'commissionRate', 'commissionFixedAmount', 'commissionEarned', 'bossNotes', 'reviewedByUid', 'reviewedAt', 'createdAt', 'updatedAt']) &&
                          isValidJob(incoming(), workspaceId) &&
                          isWorkspaceMemberDoc(workspaceId) &&
                          incoming().memberUids.hasAll(getWorkspace(workspaceId).memberUids) &&
@@ -282,7 +291,7 @@ service cloud.firestore {
                              existing().userId == request.auth.uid &&
                              existing().status == 'PENDING' &&
                              incoming().status == 'PENDING' &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['jobDateMillis', 'description', 'totalCharged', 'updatedAt'])
+                             incoming().diff(existing()).affectedKeys().hasOnly(['jobDateMillis', 'description', 'totalCharged', 'partCost', 'photoBase64s', 'updatedAt'])
                            ) ||
                            // Action 2: Boss (or solo workspace owner) reviews, sets commission and approves/saves
                            (

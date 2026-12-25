@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +64,7 @@ import com.example.data.JobStatus
 import com.example.data.PeriodFilter
 import com.example.data.PeriodSummary
 import com.example.data.UserRole
+import com.example.ui.components.JobPhotoThumbnailsRow
 import com.example.ui.components.LiquidGlassIconBox
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.theme.appCardColor
@@ -134,6 +136,13 @@ fun JobsScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
+                            if (summary.totalPartCost > 0.0) {
+                                Text(
+                                    text = "Piezas: ${CommissionMath.formatCurrency(summary.totalPartCost)} · Neto: ${CommissionMath.formatCurrency(summary.totalNet)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                )
+                            }
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
@@ -361,6 +370,33 @@ private fun EmployeeJobCard(
                 }
             }
 
+            if (job.partCost > 0.0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Gasto pieza: ${CommissionMath.formatCurrency(job.partCost)}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        text = "Neto: ${CommissionMath.formatCurrency(job.netAmount)}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
+            if (job.photoBase64s.isNotEmpty()) {
+                JobPhotoThumbnailsRow(
+                    photosBase64 = job.photoBase64s,
+                    thumbSize = 60.dp,
+                )
+            }
+
             if (job.bossNotes.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -423,6 +459,11 @@ private fun BossReviewJobCard(
 ) {
     val isPending = job.statusEnum == JobStatus.PENDING
     var expanded by remember(job.id) { mutableStateOf(isPending) }
+    LaunchedEffect(job.id, job.status) {
+        if (job.statusEnum == JobStatus.REVIEWED) {
+            expanded = false
+        }
+    }
     var commissionType by remember(job.id, job.commissionType) {
         mutableStateOf(
             if (job.commissionTypeEnum == CommissionType.NONE) CommissionType.PERCENTAGE
@@ -444,7 +485,7 @@ private fun BossReviewJobCard(
     var bossNotes by remember(job.id, job.bossNotes) { mutableStateOf(job.bossNotes) }
     var localError by remember { mutableStateOf<String?>(null) }
 
-    val liveCommission = remember(job.totalCharged, commissionType, rateText, fixedText) {
+    val liveCommission = remember(job.totalCharged, job.partCost, commissionType, rateText, fixedText) {
         val parsedRate = (CommissionMath.parsePositiveDouble(rateText) ?: 0.0).coerceIn(0.0, 100.0)
         val parsedFixed = CommissionMath.parsePositiveDouble(fixedText) ?: 0.0
         CommissionMath.calculateCommission(
@@ -452,6 +493,7 @@ private fun BossReviewJobCard(
             type = commissionType,
             ratePct = parsedRate,
             fixedAmount = parsedFixed,
+            partCost = job.partCost,
         )
     }
 
@@ -488,8 +530,22 @@ private fun BossReviewJobCard(
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (job.partCost > 0.0) {
+                        Text(
+                            text = "Gasto pieza: ${CommissionMath.formatCurrency(job.partCost)} · Neto: ${CommissionMath.formatCurrency(job.netAmount)}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
                 StatusChip(status = job.statusEnum)
+            }
+
+            if (job.photoBase64s.isNotEmpty()) {
+                JobPhotoThumbnailsRow(
+                    photosBase64 = job.photoBase64s,
+                    thumbSize = 60.dp,
+                )
             }
 
             Row(
@@ -597,11 +653,20 @@ private fun BossReviewJobCard(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "Comisión a pagar:",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
+                            Column {
+                                Text(
+                                    text = "Comisión a pagar:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                if (commissionType == CommissionType.PERCENTAGE && job.partCost > 0.0) {
+                                    Text(
+                                        text = "Base neta: ${CommissionMath.formatCurrency(job.netAmount)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                    )
+                                }
+                            }
                             Text(
                                 text = CommissionMath.formatCurrency(liveCommission),
                                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
@@ -627,7 +692,6 @@ private fun BossReviewJobCard(
                                     localError = "Ingresa un porcentaje válido entre 0 y 100."
                                 } else {
                                     onApprove(CommissionType.PERCENTAGE, rate, 0.0, bossNotes)
-                                    expanded = false
                                 }
                             } else {
                                 val fixed = CommissionMath.parsePositiveDouble(fixedText)
@@ -635,7 +699,6 @@ private fun BossReviewJobCard(
                                     localError = "Ingresa un monto fijo válido."
                                 } else {
                                     onApprove(CommissionType.FIXED, 0.0, fixed, bossNotes)
-                                    expanded = false
                                 }
                             }
                         },

@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +29,8 @@ import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Tune
@@ -48,11 +56,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.data.CommissionMath
 import com.example.data.UserRole
@@ -81,6 +95,8 @@ fun SettingsScreen(
     onSaveWorkspaceSettings: (name: String, defaultPct: Double) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    notificationsEnabled: Boolean = true,
+    onNotificationsEnabledChange: (Boolean) -> Unit = {},
 ) {
     var wsName by remember(workspace.id, workspace.name) { mutableStateOf(workspace.name) }
     var defaultPctText by remember(workspace.id, workspace.defaultCommissionPct) {
@@ -296,6 +312,70 @@ fun SettingsScreen(
                 }
             }
 
+            // Notificaciones card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = appCardColor(),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                        ) {
+                            LiquidGlassIconBox(
+                                size = 40.dp,
+                                isAccent = notificationsEnabled,
+                                elevation = 0.dp,
+                            ) {
+                                Icon(
+                                    imageVector = if (notificationsEnabled) {
+                                        Icons.Outlined.Notifications
+                                    } else {
+                                        Icons.Outlined.NotificationsOff
+                                    },
+                                    contentDescription = null,
+                                    tint = if (notificationsEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Notificaciones",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Avisa al Jefe cuando sube un trabajo y al Empleado cuando se revisa (con la app abierta o en segundo plano).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = notificationsEnabled,
+                            onCheckedChange = onNotificationsEnabledChange,
+                            modifier = Modifier.testTag("settings_notifications_switch"),
+                        )
+                    }
+                }
+            }
+
             // Configuración del espacio card
             item {
                 Surface(
@@ -494,21 +574,69 @@ fun SettingsScreen(
             }
 
             item {
-                Box(
+                AuthorSignatureBadge(
+                    text = "edsh369-oss",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 4.dp)
-                        .testTag("settings_author_signature"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Por: EDSH",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    )
-                }
+                        .padding(top = 8.dp, bottom = 4.dp),
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun AuthorSignatureBadge(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.background.luminance() < 0.5f
+    val transition = rememberInfiniteTransition(label = "signatureShimmer")
+    val shift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 420f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "signatureShift",
+    )
+
+    val sheenColor = if (isDark) Color.White else Color.White.copy(alpha = 0.92f)
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            scheme.primary,
+            scheme.tertiary,
+            sheenColor,
+            scheme.secondary,
+            scheme.primary,
+        ),
+        start = Offset(shift - 220f, 0f),
+        end = Offset(shift, 64f),
+    )
+
+    Box(
+        modifier = modifier.testTag("settings_author_signature"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = appCardColor(),
+            border = BorderStroke(1.dp, shimmerBrush),
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge.merge(
+                    TextStyle(
+                        brush = shimmerBrush,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.2.sp,
+                    )
+                ),
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+            )
         }
     }
 }

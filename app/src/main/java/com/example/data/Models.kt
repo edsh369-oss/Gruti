@@ -48,7 +48,6 @@ enum class PeriodFilter(val label: String) {
     DAY("Día"),
     WEEK("Semana"),
     MONTH("Mes"),
-    ALL("Todos"),
 }
 
 sealed interface UiState<out T> {
@@ -120,6 +119,8 @@ data class JobRecord(
     val jobDateMillis: Long = 0L,
     val description: String = "",
     val totalCharged: Double = 0.0,
+    val partCost: Double = 0.0,
+    val photoBase64s: List<String> = emptyList(),
     val status: String = JobStatus.PENDING.name,
     val commissionType: String = CommissionType.NONE.name,
     val commissionRate: Double = 0.0,
@@ -133,6 +134,7 @@ data class JobRecord(
 ) {
     val statusEnum: JobStatus get() = JobStatus.fromRaw(status)
     val commissionTypeEnum: CommissionType get() = CommissionType.fromRaw(commissionType)
+    val netAmount: Double get() = CommissionMath.roundMoney((totalCharged - partCost).coerceAtLeast(0.0))
     val displayTimestamp: Timestamp get() = updatedAt ?: createdAt ?: Timestamp(0, 0)
 }
 
@@ -148,17 +150,41 @@ data class DailyBreakdown(
 
 data class PeriodSummary(
     val totalCharged: Double = 0.0,
+    val totalPartCost: Double = 0.0,
+    val totalNet: Double = 0.0,
     val totalCommission: Double = 0.0,
     val reviewedCount: Int = 0,
     val pendingCount: Int = 0,
     val effectiveRatePct: Double = 0.0,
     val periodLabel: String = "",
+    val startUtcMillis: Long = 0L,
+    val endUtcMillis: Long = 0L,
     val jobs: List<JobRecord> = emptyList(),
 )
 
 object CommissionMath {
     private val spanishLocale = Locale.forLanguageTag("es-MX")
+    private val utcTimeZone: TimeZone = TimeZone.getTimeZone("UTC")
     private const val DAY_MS = 86_400_000L
+
+    private val currencyFormatter = object : ThreadLocal<NumberFormat>() {
+        override fun initialValue(): NumberFormat = NumberFormat.getCurrencyInstance(spanishLocale)
+    }
+    private val shortDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd MMM yyyy", spanishLocale).apply {
+            timeZone = utcTimeZone
+        }
+    }
+    private val dayMonthFormatter = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("d MMM", spanishLocale).apply {
+            timeZone = utcTimeZone
+        }
+    }
+    private val monthYearFormatter = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MMMM yyyy", spanishLocale).apply {
+            timeZone = utcTimeZone
+        }
+    }
 
     fun roundMoney(value: Double): Double = (value * 100.0).roundToLong() / 100.0
 
@@ -167,15 +193,26 @@ object CommissionMath {
         type: CommissionType,
         ratePct: Double,
         fixedAmount: Double,
+        partCost: Double = 0.0,
     ): Double = when (type) {
         CommissionType.NONE -> 0.0
-        CommissionType.PERCENTAGE -> roundMoney(totalCharged.coerceAtLeast(0.0) * ratePct.coerceIn(0.0, 100.0) / 100.0)
+        CommissionType.PERCENTAGE -> {
+            val base = (totalCharged - partCost.coerceAtLeast(0.0)).coerceAtLeast(0.0)
+            roundMoney(base * ratePct.coerceIn(0.0, 100.0) / 100.0)
+        }
         CommissionType.FIXED -> roundMoney(fixedAmount.coerceIn(0.0, 100_000_000.0))
     }
 
-    fun formatCurrency(amount: Double): String {
-        val nf = NumberFormat.getCurrencyInstance(spanishLocale)
-        return nf.format(amount)
+    fun formatCurrency(amount: Double): String =
+        currencyFormatter.get()?.format(amount) ?: NumberFormat.getCurrencyInstance(spanishLocale).format(amount)
+
+    fun formatCompactCurrency(amount: Double): String {
+        return when {
+            amount >= 10_000.0 -> String.format(spanishLocale, "$%.0fk", amount / 1000.0)
+            amount >= 1_000.0 -> String.format(spanishLocale, "$%.1fk", amount / 1000.0)
+            amount % 1.0 == 0.0 -> "$${amount.toLong()}"
+            else -> String.format(spanishLocale, "$%.0f", amount)
+        }
     }
 
     fun formatPercent(pct: Double): String {
@@ -184,28 +221,16 @@ object CommissionMath {
 
     fun formatShortDate(millis: Long): String {
         if (millis <= 0L) return "Sin fecha"
-        val sdf = SimpleDateFormat("dd MMM yyyy", spanishLocale)
-        sdf.timeZone = TimeZone.getTimeZone("UTC")
-        return sdf.format(Date(millis))
+        return shortDateFormatter.get()?.format(Date(millis)) ?: ""
     }
 
     fun formatDayMonth(millis: Long): String {
         if (millis <= 0L) return ""
-        val sdf = SimpleDateFormat("d MMM", spanishLocale)
-        sdf.timeZone = TimeZone.getTimeZone("UTC")
-        return sdf.format(Date(millis))
+        return dayMonthFormatter.get()?.format(Date(millis)) ?: ""
     }
 
-    fun normalizeToUtcMidnight(millis: Long): Long {
-        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-            timeInMillis = millis
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        return cal.timeInMillis
-    }
+    fun normalizeToUtcMidnight(millis: Long): Long =
+        Math.floorDiv(millis, DAY_MS) * DAY_MS
 
     fun todayUtcMidnightMillis(): Long {
         val local = Calendar.getInstance()
@@ -232,9 +257,8 @@ object CommissionMath {
         filter: PeriodFilter,
         offset: Int,
         todayUtcMillis: Long = todayUtcMidnightMillis(),
-    ): Pair<Long, Long>? {
-        if (filter == PeriodFilter.ALL) return null
-        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+    ): Pair<Long, Long> {
+        val cal = Calendar.getInstance(utcTimeZone).apply {
             timeInMillis = normalizeToUtcMidnight(todayUtcMillis)
             firstDayOfWeek = Calendar.MONDAY
         }
@@ -259,7 +283,6 @@ object CommissionMath {
                 cal.add(Calendar.MONTH, 1)
                 start to (cal.timeInMillis - 1L)
             }
-            PeriodFilter.ALL -> null
         }
     }
 
@@ -268,7 +291,7 @@ object CommissionMath {
         offset: Int,
         todayUtcMillis: Long = todayUtcMidnightMillis(),
     ): String {
-        val bounds = periodBounds(filter, offset, todayUtcMillis) ?: return "Todo el historial"
+        val bounds = periodBounds(filter, offset, todayUtcMillis)
         return when (filter) {
             PeriodFilter.DAY -> when (offset) {
                 0 -> "Hoy · ${formatShortDate(bounds.first)}"
@@ -278,11 +301,9 @@ object CommissionMath {
             }
             PeriodFilter.WEEK -> "${formatDayMonth(bounds.first)} – ${formatDayMonth(bounds.second)}"
             PeriodFilter.MONTH -> {
-                val sdf = SimpleDateFormat("MMMM yyyy", spanishLocale)
-                sdf.timeZone = TimeZone.getTimeZone("UTC")
-                sdf.format(Date(bounds.first)).replaceFirstChar { it.titlecase(spanishLocale) }
+                (monthYearFormatter.get()?.format(Date(bounds.first)) ?: "")
+                    .replaceFirstChar { it.titlecase(spanishLocale) }
             }
-            PeriodFilter.ALL -> "Todo el historial"
         }
     }
 
@@ -321,26 +342,30 @@ object CommissionMath {
         todayUtcMillis: Long = todayUtcMidnightMillis(),
     ): PeriodSummary {
         val bounds = periodBounds(filter, offset, todayUtcMillis)
-        val filtered = if (bounds == null) {
-            allJobs
-        } else {
-            allJobs.filter { it.jobDateMillis in bounds.first..bounds.second }
-        }.sortedWith(
-            compareByDescending<JobRecord> { it.jobDateMillis }
-                .thenByDescending { it.displayTimestamp }
-        )
+        val filtered = allJobs.filter { it.jobDateMillis in bounds.first..bounds.second }
+            .sortedWith(
+                compareByDescending<JobRecord> { it.jobDateMillis }
+                    .thenByDescending { it.displayTimestamp }
+            )
         val totalCharged = filtered.sumOf { it.totalCharged }
+        val totalPartCost = filtered.sumOf { it.partCost.coerceAtLeast(0.0) }
+        val totalNet = (totalCharged - totalPartCost).coerceAtLeast(0.0)
         val totalCommission = filtered.sumOf { it.commissionEarned }
         val reviewed = filtered.count { it.statusEnum == JobStatus.REVIEWED }
         val pending = filtered.size - reviewed
-        val effectivePct = if (totalCharged > 0.0) (totalCommission / totalCharged) * 100.0 else 0.0
+        val effectivePct = if (totalNet > 0.0) (totalCommission / totalNet) * 100.0
+        else if (totalCharged > 0.0) (totalCommission / totalCharged) * 100.0 else 0.0
         return PeriodSummary(
             totalCharged = roundMoney(totalCharged),
+            totalPartCost = roundMoney(totalPartCost),
+            totalNet = roundMoney(totalNet),
             totalCommission = roundMoney(totalCommission),
             reviewedCount = reviewed,
             pendingCount = pending,
             effectiveRatePct = effectivePct,
             periodLabel = periodLabel(filter, offset, todayUtcMillis),
+            startUtcMillis = bounds.first,
+            endUtcMillis = bounds.second,
             jobs = filtered,
         )
     }
@@ -358,6 +383,10 @@ object CommissionMath {
         }
         appendLine("────────────────────────")
         appendLine("Total cobrado: ${formatCurrency(summary.totalCharged)}")
+        if (summary.totalPartCost > 0.0) {
+            appendLine("Gasto de piezas: ${formatCurrency(summary.totalPartCost)}")
+            appendLine("Neto: ${formatCurrency(summary.totalNet)}")
+        }
         appendLine("Comisiones ganadas: ${formatCurrency(summary.totalCommission)}")
         appendLine("Tasa efectiva: ${formatPercent(summary.effectiveRatePct)}")
         appendLine("Trabajos: ${summary.jobs.size} (${summary.reviewedCount} revisados, ${summary.pendingCount} pendientes)")
@@ -371,24 +400,25 @@ object CommissionMath {
                     CommissionType.NONE -> "Pendiente"
                 }
                 appendLine("• ${formatShortDate(job.jobDateMillis)} | ${job.description}")
-                appendLine("  Cobrado: ${formatCurrency(job.totalCharged)} | Comisión ($detail): ${formatCurrency(job.commissionEarned)} [${job.statusEnum.label}]")
+                val expensePart = if (job.partCost > 0.0) " | Pieza: ${formatCurrency(job.partCost)} | Neto: ${formatCurrency(job.netAmount)}" else ""
+                appendLine("  Cobrado: ${formatCurrency(job.totalCharged)}$expensePart | Comisión ($detail): ${formatCurrency(job.commissionEarned)} [${job.statusEnum.label}]")
             }
         }
     }.trim()
 
     fun buildCsvContent(summary: PeriodSummary): String = buildString {
-        appendLine("Fecha,Descripcion,Estado,Monto Cobrado,Tipo Comision,Porcentaje,Comision Ganada,Nota")
+        appendLine("Fecha,Descripcion,Estado,Monto Cobrado,Gasto Pieza,Neto,Tipo Comision,Porcentaje,Comision Ganada,Nota")
         summary.jobs.forEach { job ->
             val desc = job.description.replace("\"", "\"\"")
             val note = job.bossNotes.replace("\"", "\"\"")
             val rateStr = if (job.commissionTypeEnum == CommissionType.PERCENTAGE) job.commissionRate.toString() else ""
             appendLine(
                 "\"${formatShortDate(job.jobDateMillis)}\",\"$desc\",\"${job.statusEnum.label}\"," +
-                    "${job.totalCharged},\"${job.commissionTypeEnum.label}\",$rateStr,${job.commissionEarned},\"$note\""
+                    "${job.totalCharged},${job.partCost},${job.netAmount},\"${job.commissionTypeEnum.label}\",$rateStr,${job.commissionEarned},\"$note\""
             )
         }
         appendLine()
-        appendLine("\"TOTAL\",\"\",\"\",${summary.totalCharged},\"\",\"\",${summary.totalCommission},\"\"")
+        appendLine("\"TOTAL\",\"\",\"\",${summary.totalCharged},${summary.totalPartCost},${summary.totalNet},\"\",\"\",${summary.totalCommission},\"\"")
     }
 
     fun parsePositiveDouble(raw: String): Double? {

@@ -1,9 +1,11 @@
 package com.example
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,13 +71,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -89,6 +95,8 @@ import com.example.data.JobRecord
 import com.example.data.UiState
 import com.example.data.UserRole
 import com.example.data.Workspace
+import com.example.notifications.JobNotificationHelper
+import com.example.notifications.NotificationPreferences
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppWallpaperBackground
 import com.example.ui.components.BossAuthDialog
@@ -202,6 +210,10 @@ private fun AuthenticatedShell(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val notificationPrefs = remember(context) { NotificationPreferences(context) }
+    var notificationsEnabled by remember { mutableStateOf(notificationPrefs.isEnabled()) }
+    var pendingToggleFeedback by remember { mutableStateOf(false) }
+
     val vm: MainViewModel = viewModel(
         key = user.uid,
         factory = viewModelFactory {
@@ -216,6 +228,7 @@ private fun AuthenticatedShell(
                     currentUserId = user.uid,
                     currentUserName = user.displayName ?: user.email?.substringBefore('@') ?: "Usuario",
                     currentUserEmail = user.email.orEmpty(),
+                    notificationPrefs = NotificationPreferences(app),
                 )
             }
         },
@@ -231,6 +244,8 @@ private fun AuthenticatedShell(
 
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         vm.refreshToday()
+        notificationsEnabled = notificationPrefs.isEnabled() &&
+            JobNotificationHelper.hasNotificationPermission(context)
     }
 
     val wallpaperPrefs = remember(context) { WallpaperPreferences(context) }
@@ -268,9 +283,39 @@ private fun AuthenticatedShell(
         }
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!granted && pendingToggleFeedback) {
+            notificationsEnabled = false
+            notificationPrefs.setEnabled(false)
+            vm.emitMessage("Permiso de notificaciones denegado en el sistema.")
+        }
+        pendingToggleFeedback = false
+    }
+
+    LaunchedEffect(Unit) {
+        JobNotificationHelper.ensureChannel(context)
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            notificationsEnabled &&
+            !JobNotificationHelper.hasNotificationPermission(context)
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     LaunchedEffect(vm) {
         vm.events.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(vm) {
+        vm.notificationEvents.collect { event ->
+            if (notificationPrefs.isEnabled()) {
+                JobNotificationHelper.showNotification(context, event)
+            }
         }
     }
 
@@ -404,22 +449,38 @@ private fun AuthenticatedShell(
                                                     },
                                                 ),
                                                 title = {
-                                                    Column {
-                                                        Text(
-                                                            text = "Control de Comisiones",
-                                                            style = MaterialTheme.typography.titleLarge,
-                                                            color = MaterialTheme.colorScheme.onBackground,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                        Text(
-                                                            text = workspace.name,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
+                                                    val scheme = MaterialTheme.colorScheme
+                                                    val isDark = scheme.background.luminance() < 0.5f
+                                                    val titleBrush = remember(scheme.primary, scheme.tertiary, scheme.secondary, isDark) {
+                                                        val colors = if (isDark) {
+                                                            listOf(
+                                                                scheme.primary,
+                                                                Color.White.copy(alpha = 0.94f),
+                                                                scheme.tertiary,
+                                                                scheme.secondary,
+                                                            )
+                                                        } else {
+                                                            listOf(
+                                                                scheme.primary,
+                                                                scheme.tertiary,
+                                                                scheme.secondary,
+                                                            )
+                                                        }
+                                                        Brush.linearGradient(colors = colors)
                                                     }
+                                                    Text(
+                                                        text = workspace.name,
+                                                        style = MaterialTheme.typography.headlineSmall.merge(
+                                                            TextStyle(
+                                                                brush = titleBrush,
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                                letterSpacing = (-0.3).sp,
+                                                            )
+                                                        ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.testTag("top_team_name_title"),
+                                                    )
                                                 },
                                                 actions = {
                                                     RoleBadgeButton(
@@ -516,6 +577,19 @@ private fun AuthenticatedShell(
                                                 },
                                                 onSaveWorkspaceSettings = vm::updateWorkspaceSettings,
                                                 onSignOut = handleSignOut,
+                                                notificationsEnabled = notificationsEnabled,
+                                                onNotificationsEnabledChange = { enabled ->
+                                                    notificationsEnabled = enabled
+                                                    notificationPrefs.setEnabled(enabled)
+                                                    if (
+                                                        enabled &&
+                                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                        !JobNotificationHelper.hasNotificationPermission(context)
+                                                    ) {
+                                                        pendingToggleFeedback = true
+                                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                    }
+                                                },
                                                 modifier = contentModifier,
                                             )
                                         }
@@ -593,12 +667,14 @@ private fun AuthenticatedShell(
                             showJobSheet = false
                             editingJob = null
                         },
-                        onSave = { dateMillis, description, totalCharged ->
+                        onSave = { dateMillis, description, totalCharged, partCost, photoBase64s ->
                             vm.saveJob(
                                 existingJob = editingJob,
                                 jobDateMillis = dateMillis,
                                 description = description,
                                 totalCharged = totalCharged,
+                                partCost = partCost,
+                                photoBase64s = photoBase64s,
                                 onSuccess = {
                                     showJobSheet = false
                                     editingJob = null
